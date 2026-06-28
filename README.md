@@ -63,9 +63,16 @@ python3 scripts/okf.py index <bundle>             # (re)generate every index.md
 python3 scripts/okf.py log <bundle> [--scope sub] --kind Update --message "..."
 python3 scripts/okf.py stamp <file>...            # set timestamp: to now (UTC)
 python3 scripts/okf.py validate <bundle>          # conformance + broken-link report
+python3 scripts/okf.py tags <bundle> [--tag T]    # browse concepts by tag
+python3 scripts/okf.py show <bundle> <concept-id> # print a concept + its links
 ```
 
 `concept-id` is the path within the bundle without `.md` (e.g. `tables/orders`).
+
+The first six commands **produce** bundles; `tags` and `show` **consume** them
+(OKF is a producer *and* consumer format). `tags` synthesizes a tag-browsing
+view at read time, as the spec invites; `show` prints a concept with the status
+of every concept it links to.
 
 ### Quick example
 
@@ -75,7 +82,12 @@ python3 scripts/okf.py new my_kb tables/orders --type "BigQuery Table" \
         --description "One row per completed order." --tags sales,orders
 python3 scripts/okf.py index my_kb        # build the listings
 python3 scripts/okf.py validate my_kb     # -> 0 error(s), 0 warning(s)
+python3 scripts/okf.py tags my_kb         # -> orders (1), sales (1), ...
 ```
+
+A complete worked bundle built by this CLI lives in
+[`examples/sample-kb/`](examples/sample-kb/) — open its `index.md` files to see
+type-grouped listings and auto-derived subdirectory descriptions.
 
 ## Notable design choices
 
@@ -87,7 +99,9 @@ python3 scripts/okf.py validate my_kb     # -> 0 error(s), 0 warning(s)
   mappings raise a clear error instead of being silently mishandled.
 - **Non-destructive `index`.** Generated listings live between
   `<!-- okf:auto -->` markers. Any prose you add to an `index.md` outside those
-  markers is preserved across regenerations.
+  markers is preserved across regenerations. Listings group concepts by `type`
+  and give single-concept subdirectories a description, for progressive
+  disclosure.
 - **Soft-fail validation.** Missing `type` or unparseable frontmatter are hard
   errors; broken cross-links are warnings only (they may be not-yet-written
   knowledge), per the OKF spec.
@@ -95,7 +109,7 @@ python3 scripts/okf.py validate my_kb     # -> 0 error(s), 0 warning(s)
 ## Tests
 
 ```bash
-cd scripts && python3 test_okf.py     # 19 tests, stdlib unittest
+cd scripts && python3 test_okf.py     # 22 tests, stdlib unittest
 ```
 
 ## Repository layout
@@ -103,16 +117,22 @@ cd scripts && python3 test_okf.py     # 19 tests, stdlib unittest
 ```
 okf-creator/
 ├── SKILL.md               # Claude Code skill entry point + workflows
+├── LICENSE                # Apache-2.0
 ├── references/
 │   ├── spec.md            # condensed OKF v0.1 format rules
 │   └── templates.md       # copy-paste concept / index / log templates
+├── examples/
+│   └── sample-kb/         # a worked bundle built by this CLI
 └── scripts/
     ├── okf.py             # the CLI (single file, stdlib only)
     └── test_okf.py        # test suite
 ```
 
-## Credits
+## Credits & license
 
 Implements the **Open Knowledge Format (OKF) v0.1** spec from
 [GoogleCloudPlatform/knowledge-catalog](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md).
-This repo is an independent toolkit for authoring OKF bundles.
+This repo is an independent toolkit for authoring and consuming OKF bundles.
+
+Licensed under **Apache-2.0** (matching the upstream OKF spec) — see
+[`LICENSE`](LICENSE).

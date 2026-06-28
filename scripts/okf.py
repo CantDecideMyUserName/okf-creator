@@ -218,21 +218,42 @@ def _managed_split(text):
     return text[:b], post
 
 
+def _subdir_description(directory, sub):
+    """Best-effort subdir description: prefer a concept named like the subdir,
+    else the subdir's sole concept. Empty if neither applies (deterministic)."""
+    subpath = os.path.join(directory, sub)
+    same = os.path.join(subpath, sub + ".md")
+    if os.path.exists(same):
+        return (read_doc(same)[0] or {}).get("description", "")
+    concepts = list(iter_concepts(subpath))
+    if len(concepts) == 1:
+        return (read_doc(os.path.join(subpath, concepts[0]))[0] or {}).get("description", "")
+    return ""
+
+
 def _build_listing(directory):
-    """The auto-managed body: subdirectory and concept listings only."""
+    """The auto-managed body: subdirectory and concept listings. Concepts are
+    grouped under their `type` as a heading for progressive disclosure."""
     lines = []
     subs = list(iter_subdirs(directory))
     if subs:
         lines.append("## Subdirectories\n")
-        lines += ["* [%s](%s/)" % (s, s) for s in subs]
+        for s in subs:
+            entry = "* [%s](%s/index.md)" % (s, s)
+            desc = _subdir_description(directory, s)
+            if desc:
+                entry += " - %s" % desc
+            lines.append(entry)
         lines.append("")
-    concepts = list(iter_concepts(directory))
-    if concepts:
-        lines.append("## Concepts\n")
-        for name in concepts:
-            meta, _, _ = read_doc(os.path.join(directory, name))
-            entry = "* [%s](%s)" % (concept_title(meta, name), name)
-            desc = (meta or {}).get("description", "")
+    groups = {}
+    for name in iter_concepts(directory):
+        meta, _, _ = read_doc(os.path.join(directory, name))
+        groups.setdefault((meta or {}).get("type") or "Concepts", []).append(
+            (concept_title(meta, name), name, (meta or {}).get("description", "")))
+    for typ in sorted(groups):
+        lines.append("## %s\n" % typ)
+        for title, name, desc in groups[typ]:
+            entry = "* [%s](%s)" % (title, name)
             if desc:
                 entry += " - %s" % desc
             lines.append(entry)
@@ -374,10 +395,20 @@ def cmd_validate(args):
                 errors.append("%s: %s" % (rel, e))
                 continue
             if name in RESERVED:
-                if name == "index.md" and meta and \
-                        set(meta) - {"okf_version"}:
-                    warnings.append("%s: index.md frontmatter should only hold "
-                                    "okf_version" % rel)
+                # §9.3: reserved files must follow their structure when present
+                if name == "index.md":
+                    is_root_idx = os.path.abspath(dirpath) == os.path.abspath(bundle)
+                    allowed = {"okf_version"} if is_root_idx else set()
+                    extra = sorted(set(meta) - allowed) if meta else []
+                    if extra:
+                        warnings.append("%s: index.md should not carry frontmatter "
+                                        "keys: %s" % (rel, ", ".join(extra)))
+                elif name == "log.md":
+                    for ln in body.splitlines():
+                        if ln.startswith("## ") and not \
+                                re.match(r"## \d{4}-\d{2}-\d{2}\s*$", ln):
+                            warnings.append("%s: log date heading is not ISO "
+                                            "YYYY-MM-DD: %r" % (rel, ln.strip()))
                 continue
             if meta is None:
                 errors.append("%s: missing YAML frontmatter" % rel)
@@ -392,6 +423,66 @@ def cmd_validate(args):
         print("ERROR %s" % e)
     print("\n%d error(s), %d warning(s)" % (len(errors), len(warnings)))
     return 1 if errors else 0
+
+
+def cmd_tags(args):
+    """Consumption helper: browse concepts by tag (spec §3.1 synthesizes a tag
+    view at read time). No args -> every tag + count; --tag T -> concepts in T."""
+    bundle, idx = args.bundle, {}
+    for dirpath, dirnames, filenames in os.walk(bundle):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if not name.endswith(".md") or name in RESERVED:
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                meta, _, _ = read_doc(path)
+            except ValueError:
+                continue
+            for t in (meta or {}).get("tags") or []:
+                idx.setdefault(t, []).append(
+                    (concept_title(meta, name), os.path.relpath(path, bundle)))
+    if args.tag:
+        items = sorted(idx.get(args.tag, []))
+        print("# %s (%d)" % (args.tag, len(items)))
+        for title, rel in items:
+            print("* %s - %s" % (title, rel))
+    else:
+        for t in sorted(idx):
+            print("%s (%d)" % (t, len(idx[t])))
+    return 0
+
+
+def cmd_show(args):
+    """Consumption helper: print a concept and its linked neighbors."""
+    bundle = args.bundle
+    cid = args.concept_id[:-3] if args.concept_id.endswith(".md") else args.concept_id
+    path = os.path.join(bundle, cid + ".md")
+    if not os.path.exists(path):
+        print("ERROR: no such concept: %s" % path, file=sys.stderr)
+        return 1
+    meta, body, _ = read_doc(path)
+    print("# %s" % concept_title(meta, path))
+    for k in ("type", "description", "resource"):
+        if meta and meta.get(k):
+            print("%s: %s" % (k, meta[k]))
+    if meta and meta.get("tags"):
+        print("tags: %s" % ", ".join(meta["tags"]))
+    print("\n" + body.strip())
+    neighbors, base = [], os.path.dirname(path)
+    for target in LINK_RE.findall(body):
+        t = target.split("#")[0].strip()
+        if not t or "://" in t or t.startswith(("mailto:", "tel:")):
+            continue
+        resolved = (os.path.join(bundle, t.lstrip("/")) if t.startswith("/")
+                    else os.path.join(base, t))
+        ok = os.path.isdir(resolved) if t.endswith("/") else os.path.exists(resolved)
+        neighbors.append((t, "ok" if ok else "BROKEN"))
+    if neighbors:
+        print("\n## Linked concepts")
+        for t, status in neighbors:
+            print("* %s [%s]" % (t, status))
+    return 0
 
 
 # --------------------------------------------------------------------------- #
@@ -434,6 +525,16 @@ def main(argv=None):
     s = sub.add_parser("validate", help="check conformance and links")
     s.add_argument("bundle")
     s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("tags", help="browse concepts by tag")
+    s.add_argument("bundle")
+    s.add_argument("--tag", help="list concepts carrying this tag")
+    s.set_defaults(func=cmd_tags)
+
+    s = sub.add_parser("show", help="print a concept and its linked neighbors")
+    s.add_argument("bundle")
+    s.add_argument("concept_id", help="path within bundle, e.g. tables/orders")
+    s.set_defaults(func=cmd_show)
 
     args = p.parse_args(argv)
     return args.func(args)

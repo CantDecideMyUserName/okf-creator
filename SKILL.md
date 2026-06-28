@@ -25,7 +25,13 @@ python3 scripts/okf.py index <bundle>             # (re)generate every index.md
 python3 scripts/okf.py log <bundle> [--scope sub] --kind Update --message "..."
 python3 scripts/okf.py stamp <file>...            # set timestamp: to now (UTC)
 python3 scripts/okf.py validate <bundle>          # conformance + broken-link report
+python3 scripts/okf.py tags <bundle> [--tag T]    # browse concepts by tag (consumption)
+python3 scripts/okf.py show <bundle> <concept-id> # print a concept + its linked neighbors
 ```
+
+`index` groups concepts under their `type` as a heading and gives
+single-concept subdirectories a description, for progressive disclosure.
+`tags`/`show` are read-side helpers (a bundle is producer *and* consumer).
 
 `concept-id` is the path within the bundle without `.md` (e.g. `tables/orders`).
 Reserved filenames: `index.md`, `log.md` - never use them for concepts.
@@ -67,5 +73,5 @@ broken links - never reject a bundle for those. Detail: `references/spec.md`.
 
 ## Tests
 
-`python3 scripts/test_okf.py` (19 tests, stdlib `unittest`). Run after editing
-`okf.py`.
+`python3 scripts/test_okf.py` (22 tests, stdlib `unittest`). Run after editing
+`okf.py`. A worked example bundle (built by this CLI) lives in `examples/`.

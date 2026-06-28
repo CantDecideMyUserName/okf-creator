@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """Tests for okf.py. Run: python3 test_okf.py"""
+import contextlib
+import io
 import os
 import shutil
 import tempfile
 import unittest
 
 import okf
+
+
+def _run(*argv):
+    """Run a command, return (exit_code, captured_stdout)."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = okf.main(list(argv))
+    return rc, buf.getvalue()
 
 
 class TestFrontmatter(unittest.TestCase):
@@ -86,12 +96,43 @@ class TestCommands(unittest.TestCase):
         okf.main(["index", self.b])
         with open(os.path.join(self.b, "index.md")) as f:
             root = f.read()
-        self.assertIn("[tables](tables/)", root)
+        self.assertIn("[tables](tables/index.md)", root)
         self.assertIn('okf_version: "0.1"', root)
         with open(os.path.join(self.b, "tables", "index.md")) as f:
             sub = f.read()
+        self.assertIn("## T", sub)          # grouped under the concept type
         self.assertIn("orders.md", sub)
         self.assertIn("Orders desc", sub)
+
+    def test_tags_lists_and_filters(self):
+        okf.main(["init", self.b])
+        okf.main(["new", self.b, "a", "--type", "X", "--tags", "sales,kpi"])
+        okf.main(["new", self.b, "b", "--type", "X", "--tags", "sales"])
+        _, out = _run("tags", self.b)
+        self.assertIn("sales (2)", out)
+        self.assertIn("kpi (1)", out)
+        _, out = _run("tags", self.b, "--tag", "sales")
+        self.assertIn("a.md", out)
+        self.assertIn("b.md", out)
+
+    def test_show_prints_body_and_link_status(self):
+        okf.main(["init", self.b])
+        okf.main(["new", self.b, "a", "--type", "X"])
+        with open(os.path.join(self.b, "a.md"), "a") as f:
+            f.write("\nSee [b](/b.md) and [ghost](/missing.md).\n")
+        okf.main(["new", self.b, "b", "--type", "X"])
+        rc, out = _run("show", self.b, "a")
+        self.assertEqual(rc, 0)
+        self.assertIn("/b.md [ok]", out)
+        self.assertIn("/missing.md [BROKEN]", out)
+
+    def test_validate_warns_bad_log_date(self):
+        okf.main(["init", self.b])
+        with open(os.path.join(self.b, "log.md"), "w") as f:
+            f.write("# Update Log\n\n## May 2026\n* **Update**: nope.\n")
+        rc, out = _run("validate", self.b)
+        self.assertEqual(rc, 0)                       # structure issue is a warning
+        self.assertIn("not ISO YYYY-MM-DD", out)
 
     def test_index_preserves_prose_outside_markers(self):
         okf.main(["init", self.b])
